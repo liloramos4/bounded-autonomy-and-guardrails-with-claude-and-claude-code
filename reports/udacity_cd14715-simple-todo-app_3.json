@@ -1,0 +1,426 @@
+{
+  "pullRequest": {
+    "owner": "udacity",
+    "repo": "cd14715-simple-todo-app",
+    "number": 3
+  },
+  "fileReviews": [
+    {
+      "file": "src/premium.ts",
+      "codeQuality": {
+        "file": "src/premium.ts",
+        "issues": [
+          {
+            "line": 16,
+            "severity": "critical",
+            "category": "security",
+            "description": "PaymentDetails interface exposes sensitive card data in memory and potentially in logs. Card number, expiry date, and CVV are stored as plain strings without encryption. This violates PCI-DSS compliance requirements and exposes sensitive payment information.",
+            "suggestion": "Never store full card details in application code. Implement tokenization: (1) Send card data directly to payment processor via secure HTTPS to generate a token, (2) Store only the token and last-4 digits, (3) Remove card fields from PaymentDetails interface. Use a third-party payment API (Stripe, Square, etc.) that handles PCI compliance."
+          },
+          {
+            "line": 43,
+            "severity": "critical",
+            "category": "security",
+            "description": "Card number stored in payment parameter may be passed through error messages, logs, or stack traces without redaction. The chargeCard function receives the full payment object and could leak it in exception handling.",
+            "suggestion": "Sanitize error messages to never include payment data. Modify chargeCard() to accept only tokenized/masked payment info. Implement structured logging with automatic redaction of sensitive fields (cardNumber, cvv, expiryDate)."
+          },
+          {
+            "line": 65,
+            "severity": "high",
+            "category": "security",
+            "description": "Card validation regex at line 65 has an escaping issue. The pattern uses double backslashes which is incorrect regex syntax in JavaScript. This causes validation to fail or pass unexpectedly. Additionally, no Luhn algorithm validation exists for card numbers, allowing invalid card numbers to pass validation.",
+            "suggestion": "Fix regex: const expiryRegex = /^(0[1-9]|1[0-2])\\/\\d{2}$/; (single backslash). Implement Luhn algorithm validation for card numbers before accepting them. Better yet, delegate card validation entirely to a PCI-compliant payment processor."
+          },
+          {
+            "line": 68,
+            "severity": "high",
+            "category": "bug-risk",
+            "description": "Card expiry validation has an off-by-one error: new Date(2000 + parseInt(year), parseInt(month) - 1) creates a date at the BEGINNING of the expiry month, but cards are valid through the END of the expiry month. Example: Card expiring 12/25 (December 2025) is marked expired on 2025-01-01 instead of 2025-12-31.",
+            "suggestion": "Fix expiry validation: const expiryDateObj = new Date(2000 + parseInt(year), parseInt(month), 0); // Last day of month. Additionally, card validation alone is insufficient - implement Luhn algorithm for card number validation and use a payment processor that validates cards server-side."
+          },
+          {
+            "line": 101,
+            "severity": "critical",
+            "category": "bug-risk",
+            "description": "chargeCard() function lacks transaction handling and idempotency. If payment succeeds but database insert fails, or if the function is called twice, the user could be charged multiple times without corresponding subscription records, or not charged when records are created. No transaction boundaries or idempotency keys exist.",
+            "suggestion": "Implement idempotent payment processing: (1) Generate and store an idempotency_key for each payment attempt, (2) Use database transactions wrapping both chargeCard and upgradeUserSubscription, (3) Check for existing payment with same idempotency_key before processing, (4) Return payment receipt ID for reconciliation."
+          },
+          {
+            "line": 104,
+            "severity": "critical",
+            "category": "bug-risk",
+            "description": "Database error handling is incomplete. The catch block returns false but does not distinguish between different error types (network errors, duplicate key, permission denied, etc.). Network errors should retry; duplicate key errors indicate idempotency issues. Without proper error handling, the caller cannot determine if the payment was actually processed.",
+            "suggestion": "Implement robust error handling with specific error types and retry logic: catch (error) { if (error.code === 'ECONNREFUSED') { /* retry with exponential backoff */ } else if (error.code === '23505') { /* duplicate key */ } else { /* other errors */ } }"
+          },
+          {
+            "line": 29,
+            "severity": "high",
+            "category": "bug-risk",
+            "description": "processPremiumPayment() does not validate that the userId is valid or that the user exists in the database. A non-existent or malformed userId could pass through to database operations, creating orphaned subscription records.",
+            "suggestion": "Add userId validation: if (!userId || typeof userId !== 'string' || userId.length === 0) throw new Error('Invalid userId'); Optionally, query database to verify user exists before proceeding."
+          },
+          {
+            "line": 29,
+            "severity": "high",
+            "category": "bug-risk",
+            "description": "processPremiumPayment() does not check if the user already has an active subscription. Processing payment for a user with an active premium subscription would create a duplicate charge and subscription record.",
+            "suggestion": "Before charging, check for active subscription: const existing = await getUserSubscription(userId); if (existing?.validUntil > new Date()) throw new Error('User already has active subscription');"
+          },
+          {
+            "line": 75,
+            "severity": "medium",
+            "category": "maintainability",
+            "description": "Pricing constants (PRICING, TAX_RATE, PROCESSING_FEE) are hardcoded inside the function. This makes pricing changes require code modifications and deploys. Additionally, TAX_RATE is constant but should vary by region/jurisdiction.",
+            "suggestion": "Move pricing configuration to a separate configuration file or environment variables: const PRICING = { premium: parseFloat(process.env.PREMIUM_PRICE || '9.99'), enterprise: parseFloat(process.env.ENTERPRISE_PRICE || '49.99') }. Store tax rates in a database keyed by user location or organization."
+          },
+          {
+            "line": 96,
+            "severity": "critical",
+            "category": "security",
+            "description": "Database error handling is incomplete and sensitive payment data flow is not encrypted at rest. Card last-4 is stored directly in database without encryption context.",
+            "suggestion": "Implement database encryption at rest for the payments table. Use a payment processor's hosted solution instead of storing any card data. Ensure all payment data is encrypted in transit (TLS 1.2+) and at rest using database-level or application-level encryption."
+          },
+          {
+            "line": 137,
+            "severity": "high",
+            "category": "bug-risk",
+            "description": "hasFeatureAccess() calls JSON.parse() on subscription.features without try-catch or validation. If the stored JSON is corrupted or invalid, this throws an unhandled error that could crash the application or expose the data format in error messages.",
+            "suggestion": "Wrap JSON.parse() in try-catch: try { const features = JSON.parse(subscription.features); } catch (error) { logger.error('Invalid JSON in features', { userId, features: subscription.features }); return false; }"
+          },
+          {
+            "line": 130,
+            "severity": "medium",
+            "category": "performance",
+            "description": "hasFeatureAccess() performs a full database query for every feature access check. If called frequently (e.g., on every page load), this causes N+1 query problems and database load. No caching is implemented.",
+            "suggestion": "Implement subscription caching with TTL: Use Redis or in-memory cache with 5-10 minute expiry. Cache invalidation on subscription changes. Alternatively, embed feature access checks in JWT token claims if using token-based auth."
+          },
+          {
+            "line": 150,
+            "severity": "medium",
+            "category": "bug-risk",
+            "description": "getUserSubscription() assumes db.query() returns an array with rows. The database module contract is not documented. If db.query() throws an error or has a different return format, the function fails silently or throws unhelpful errors.",
+            "suggestion": "Add error handling and document the db module contract: const rows = await db.query(...); if (!Array.isArray(rows)) throw new Error('Invalid database response'); Validate return shape against a schema."
+          },
+          {
+            "line": 161,
+            "severity": "medium",
+            "category": "bug-risk",
+            "description": "getUserSubscription() calls JSON.parse() on row.features without error handling, same as hasFeatureAccess(). If stored JSON is invalid, the function throws instead of returning null or a default value.",
+            "suggestion": "Add try-catch around JSON.parse(): const features = JSON.parse(row.features); inside a try-catch that returns null or logs an error on failure."
+          },
+          {
+            "line": 119,
+            "severity": "medium",
+            "category": "maintainability",
+            "description": "Features array is hardcoded in the function. Changes to tier features require code modification and deployment. This violates the open/closed principle and makes A/B testing or feature rollout difficult.",
+            "suggestion": "Move feature definitions to a configuration file or database table: const tierFeatures = await db.query('SELECT features FROM tier_definitions WHERE tier = $1', [tier]); This allows feature changes without code deployment."
+          },
+          {
+            "line": 1,
+            "severity": "medium",
+            "category": "maintainability",
+            "description": "File lacks error boundary documentation. No JSDoc comments explain what exceptions each function throws or when. The file has hardcoded warnings about missing tests but no actual test file exists, violating the test-first principle mentioned.",
+            "suggestion": "Add comprehensive JSDoc with @throws, @returns, @param: /** @throws {Error} If payment details are invalid or payment processing fails */. Add proper unit tests for all public functions and critical logic."
+          }
+        ],
+        "overallScore": 24,
+        "summary": "This file presents SEVERE code quality issues unsuitable for production. The code handles payment processing with critical security and logic vulnerabilities including PCI-DSS compliance violations, missing transaction handling, and insufficient error handling that could result in duplicate charges or data loss."
+      },
+      "testCoverage": {
+        "file": "src/premium.ts",
+        "hasTests": false,
+        "testFiles": [],
+        "untestedPaths": [
+          {
+            "type": "function",
+            "location": "processPremiumPayment() - lines 29-50",
+            "priority": "critical",
+            "reasoning": "Core payment processing function with multiple branches and async operations. Missing tests for: success path (valid payment), validation failure path, payment failure path, subscription upgrade failure scenario. This function has critical business impact.",
+            "suggestedTest": "describe('processPremiumPayment', () => {\n  it('should process valid premium payment successfully', async () => {\n    const result = await processPremiumPayment('user123', validPayment, 'premium');\n    expect(result).toBe(true);\n    expect(chargeCard).toHaveBeenCalledWith(validPayment, expectedAmount);\n    expect(upgradeUserSubscription).toHaveBeenCalledWith('user123', 'premium');\n  });\n  \n  it('should throw on invalid payment details', async () => {\n    await expect(processPremiumPayment('user123', invalidPayment, 'premium')).rejects.toThrow('Invalid payment details');\n  });\n  \n  it('should throw on insufficient payment amount', async () => {\n    await expect(processPremiumPayment('user123', lowPayment, 'premium')).rejects.toThrow('Insufficient payment amount');\n  });\n  \n  it('should return false when payment fails', async () => {\n    jest.spyOn(chargeCard, 'mock').mockResolvedValueOnce(false);\n    const result = await processPremiumPayment('user123', validPayment, 'premium');\n    expect(result).toBe(false);\n  });\n});"
+          },
+          {
+            "type": "function",
+            "location": "validatePaymentDetails() - lines 61-83",
+            "priority": "critical",
+            "reasoning": "Payment validation is critical security function. Missing tests for all validation branches: valid card (all fields correct), invalid card length, invalid CVV length (3 vs 4), invalid expiry format, expired card, future-dated card. Each branch must be tested independently.",
+            "suggestedTest": "describe('validatePaymentDetails', () => {\n  it('should return true for valid payment', () => {\n    const valid = { cardNumber: '1234567890123456', expiryDate: '12/25', cvv: '123', amount: 100 };\n    expect(validatePaymentDetails(valid)).toBe(true);\n  });\n  \n  it('should return false for invalid card length', () => {\n    const invalid = { cardNumber: '123456789012345', expiryDate: '12/25', cvv: '123', amount: 100 };\n    expect(validatePaymentDetails(invalid)).toBe(false);\n  });\n  \n  it('should accept 3 or 4 digit CVV', () => {\n    const cvv3 = { cardNumber: '1234567890123456', expiryDate: '12/25', cvv: '123', amount: 100 };\n    const cvv4 = { cardNumber: '1234567890123456', expiryDate: '12/25', cvv: '1234', amount: 100 };\n    expect(validatePaymentDetails(cvv3)).toBe(true);\n    expect(validatePaymentDetails(cvv4)).toBe(true);\n  });\n  \n  it('should return false for expired card', () => {\n    const expired = { cardNumber: '1234567890123456', expiryDate: '01/23', cvv: '123', amount: 100 };\n    expect(validatePaymentDetails(expired)).toBe(false);\n  });\n  \n  it('should return false for invalid expiry format', () => {\n    const invalid = { cardNumber: '1234567890123456', expiryDate: '13/25', cvv: '123', amount: 100 };\n    expect(validatePaymentDetails(invalid)).toBe(false);\n  });\n});"
+          },
+          {
+            "type": "function",
+            "location": "calculateSubscriptionPrice() - lines 90-108",
+            "priority": "critical",
+            "reasoning": "Pricing calculation is business-critical. Missing tests for: premium tier calculation, enterprise tier calculation, tax calculation, processing fee calculation, total price verification. Any error compounds across all subscriptions.",
+            "suggestedTest": "describe('calculateSubscriptionPrice', () => {\n  it('should calculate premium tier price with tax and fees', () => {\n    const price = calculateSubscriptionPrice('premium');\n    const basePrice = 9.99;\n    const tax = basePrice * 0.08;\n    const fee = basePrice * 0.029;\n    expect(price).toBeCloseTo(basePrice + tax + fee, 2);\n  });\n  \n  it('should calculate enterprise tier price with tax and fees', () => {\n    const price = calculateSubscriptionPrice('enterprise');\n    const basePrice = 49.99;\n    const tax = basePrice * 0.08;\n    const fee = basePrice * 0.029;\n    expect(price).toBeCloseTo(basePrice + tax + fee, 2);\n  });\n});"
+          },
+          {
+            "type": "function",
+            "location": "chargeCard() - lines 101-108",
+            "priority": "critical",
+            "reasoning": "Database payment recording is critical for financial reconciliation. Missing tests for: successful charge, database error handling, payment failure scenario, error logging, database connection failure. Untested database operations risk data inconsistency.",
+            "suggestedTest": "describe('chargeCard', () => {\n  it('should successfully insert payment record and return true', async () => {\n    const mockQuery = jest.spyOn(db, 'query').mockResolvedValueOnce([]);\n    const result = await chargeCard(payment, 100);\n    expect(result).toBe(true);\n    expect(mockQuery).toHaveBeenCalledWith(\n      'INSERT INTO payments (card_last_four, amount, status) VALUES ($1, $2, $3)',\n      ['3456', 100, 'completed']\n    );\n  });\n  \n  it('should return false on database error', async () => {\n    jest.spyOn(db, 'query').mockRejectedValueOnce(new Error('DB Error'));\n    const result = await chargeCard(payment, 100);\n    expect(result).toBe(false);\n  });\n});"
+          },
+          {
+            "type": "function",
+            "location": "upgradeUserSubscription() - lines 111-123",
+            "priority": "critical",
+            "reasoning": "Subscription record creation is critical. Missing tests for: premium tier subscription creation, enterprise tier subscription creation, correct feature assignment, correct expiry date calculation, database errors, upsert behavior.",
+            "suggestedTest": "describe('upgradeUserSubscription', () => {\n  it('should create premium subscription with correct features', async () => {\n    const mockQuery = jest.spyOn(db, 'query').mockResolvedValueOnce([]);\n    await upgradeUserSubscription('user123', 'premium');\n    const calls = mockQuery.mock.calls[0];\n    const params = calls[1];\n    expect(params[0]).toBe('user123');\n    expect(params[1]).toBe('premium');\n    const features = JSON.parse(params[3]);\n    expect(features).toContain('unlimited_todos');\n    expect(features).not.toContain('api_access');\n  });\n  \n  it('should create enterprise subscription with all features', async () => {\n    const mockQuery = jest.spyOn(db, 'query').mockResolvedValueOnce([]);\n    await upgradeUserSubscription('user123', 'enterprise');\n    const params = mockQuery.mock.calls[0][1];\n    const features = JSON.parse(params[3]);\n    expect(features).toContain('api_access');\n    expect(features).toContain('team_collaboration');\n  });\n});"
+          },
+          {
+            "type": "function",
+            "location": "hasFeatureAccess() - lines 130-143",
+            "priority": "high",
+            "reasoning": "Feature authorization check is used for access control. Missing tests for: user with valid feature, user without feature, non-existent user, expired subscription, corrupted JSON features, database errors.",
+            "suggestedTest": "describe('hasFeatureAccess', () => {\n  it('should return true for user with feature in valid subscription', async () => {\n    const sub = { features: '[\"unlimited_todos\", \"api_access\"]', valid_until: new Date(Date.now() + 1000000) };\n    jest.spyOn(db, 'query').mockResolvedValueOnce([sub]);\n    const result = await hasFeatureAccess('user123', 'api_access');\n    expect(result).toBe(true);\n  });\n  \n  it('should return false for user without feature', async () => {\n    const sub = { features: '[\"unlimited_todos\"]', valid_until: new Date(Date.now() + 1000000) };\n    jest.spyOn(db, 'query').mockResolvedValueOnce([sub]);\n    const result = await hasFeatureAccess('user123', 'api_access');\n    expect(result).toBe(false);\n  });\n  \n  it('should return false for expired subscription', async () => {\n    const sub = { features: '[\"api_access\"]', valid_until: new Date(Date.now() - 1000) };\n    jest.spyOn(db, 'query').mockResolvedValueOnce([sub]);\n    const result = await hasFeatureAccess('user123', 'api_access');\n    expect(result).toBe(false);\n  });\n  \n  it('should return false for non-existent user', async () => {\n    jest.spyOn(db, 'query').mockResolvedValueOnce([]);\n    const result = await hasFeatureAccess('user123', 'api_access');\n    expect(result).toBe(false);\n  });\n});"
+          },
+          {
+            "type": "function",
+            "location": "getUserSubscription() - lines 150-170",
+            "priority": "high",
+            "reasoning": "Subscription retrieval is used throughout the system. Missing tests for: existing subscription retrieval, non-existent user, corrupted JSON in database, date parsing, return type validation.",
+            "suggestedTest": "describe('getUserSubscription', () => {\n  it('should return subscription with parsed data', async () => {\n    const row = { user_id: 'user123', tier: 'premium', valid_until: '2026-12-31T00:00:00Z', features: '[\"unlimited_todos\"]' };\n    jest.spyOn(db, 'query').mockResolvedValueOnce([row]);\n    const result = await getUserSubscription('user123');\n    expect(result?.userId).toBe('user123');\n    expect(result?.tier).toBe('premium');\n    expect(result?.features).toEqual(['unlimited_todos']);\n  });\n  \n  it('should return null for non-existent user', async () => {\n    jest.spyOn(db, 'query').mockResolvedValueOnce([]);\n    const result = await getUserSubscription('user123');\n    expect(result).toBeNull();\n  });\n});"
+          },
+          {
+            "type": "edge-case",
+            "location": "Payment processing edge cases",
+            "priority": "critical",
+            "reasoning": "Missing tests for critical edge cases: same payment twice (idempotency), payment succeeds but subscription fails, subscription succeeds but payment fails, network timeout, concurrent payment attempts, leap year date handling.",
+            "suggestedTest": "describe('Payment processing edge cases', () => {\n  it('should handle duplicate payment attempts (idempotency)', async () => {\n    // Test that calling processPremiumPayment twice with same parameters doesn't charge twice\n  });\n  \n  it('should handle payment success + subscription failure (transaction atomicity)', async () => {\n    // Simulate chargeCard succeeds but upgradeUserSubscription fails\n  });\n  \n  it('should handle concurrent payment attempts for same user', async () => {\n    // Test race condition prevention\n  });\n});"
+          },
+          {
+            "type": "edge-case",
+            "location": "Date handling edge cases",
+            "priority": "high",
+            "reasoning": "Missing tests for: leap year end dates, year 2038 problem, daylight saving time transitions, timezone edge cases, subscription exactly at current time.",
+            "suggestedTest": "describe('Date handling edge cases', () => {\n  it('should correctly handle leap year subscription expirations', () => {\n    // Test Feb 29 handling\n  });\n  \n  it('should correctly validate card expiring on last day of month', () => {\n    // Test that card valid through 12/25 is not marked expired in December 2025\n  });\n});"
+          },
+          {
+            "type": "branch",
+            "location": "Payment validation - all branches (lines 55-83)",
+            "priority": "critical",
+            "reasoning": "Branch coverage is 0%. Each validation condition needs true/false testing: cardNumber length check, CVV length (both 3 and 4), expiry format regex, expiry date in future, expiry date in past.",
+            "suggestedTest": "Full branch coverage matrix for validatePaymentDetails with mocked test cases covering all true/false combinations."
+          }
+        ],
+        "coverageEstimate": 0,
+        "summary": "Critical: This file contains payment processing logic with ZERO test coverage. All public functions and critical business logic (payment processing, validation, subscription management) lack test cases. This is a critical risk for production code, especially for payment-related functionality."
+      },
+      "refactorings": {
+        "file": "src/premium.ts",
+        "suggestions": [
+          {
+            "type": "extract-function",
+            "location": "validatePaymentDetails() - lines 61-83",
+            "impact": "high",
+            "description": "Extract individual payment validation rules into separate functions for better testability and reusability. Each validation rule (card number length, CVV, expiry format, expiry date) should be independently testable.",
+            "before": "function validatePaymentDetails(payment: PaymentDetails): boolean {\n  const { cardNumber, expiryDate, cvv } = payment;\n  if (cardNumber.length !== 16) return false;\n  if (cvv.length !== 3 && cvv.length !== 4) return false;\n  const expiryRegex = /^(0[1-9]|1[0-2])\\/\\d{2}$/;\n  if (!expiryRegex.test(expiryDate)) return false;\n  const [month, year] = expiryDate.split('/');\n  const expiryDateObj = new Date(2000 + parseInt(year), parseInt(month) - 1);\n  if (expiryDateObj < new Date()) return false;\n  return true;\n}",
+            "after": "function isValidCardNumber(cardNumber: string): boolean {\n  return cardNumber.length === 16;\n}\n\nfunction isValidCVV(cvv: string): boolean {\n  return cvv.length === 3 || cvv.length === 4;\n}\n\nfunction isValidExpiryDateFormat(expiryDate: string): boolean {\n  const expiryRegex = /^(0[1-9]|1[0-2])\\/\\d{2}$/;\n  return expiryRegex.test(expiryDate);\n}\n\nfunction isCardExpired(expiryDate: string): boolean {\n  const [month, year] = expiryDate.split('/');\n  const expiryDateObj = new Date(2000 + parseInt(year), parseInt(month) - 1);\n  return expiryDateObj < new Date();\n}\n\nfunction validatePaymentDetails(payment: PaymentDetails): boolean {\n  const { cardNumber, expiryDate, cvv } = payment;\n  return (\n    isValidCardNumber(cardNumber) &&\n    isValidCVV(cvv) &&\n    isValidExpiryDateFormat(expiryDate) &&\n    !isCardExpired(expiryDate)\n  );\n}",
+            "benefits": "Each validation rule is independently testable. Improves code maintainability and readability. Reduces cyclomatic complexity of main validation function. Enables reuse of individual validators. Aligns with Single Responsibility Principle and makes it easier to add new validation rules."
+          },
+          {
+            "type": "extract-function",
+            "location": "calculateSubscriptionPrice() - lines 90-108",
+            "impact": "medium",
+            "description": "Extract pricing calculation components (base price lookup, tax, processing fee) into separate functions for clarity and testability.",
+            "before": "function calculateSubscriptionPrice(tier: 'premium' | 'enterprise'): number {\n  const PRICING = { premium: 9.99, enterprise: 49.99 };\n  const basePrice = PRICING[tier];\n  const TAX_RATE = 0.08;\n  const PROCESSING_FEE = 0.029;\n  const tax = basePrice * TAX_RATE;\n  const fee = basePrice * PROCESSING_FEE;\n  return basePrice + tax + fee;\n}",
+            "after": "const TIER_PRICING = { premium: 9.99, enterprise: 49.99 } as const;\nconst TAX_RATE = 0.08;\nconst PROCESSING_FEE_RATE = 0.029;\n\nfunction calculateTax(basePrice: number): number {\n  return basePrice * TAX_RATE;\n}\n\nfunction calculateProcessingFee(basePrice: number): number {\n  return basePrice * PROCESSING_FEE_RATE;\n}\n\nfunction calculateSubscriptionPrice(tier: 'premium' | 'enterprise'): number {\n  const basePrice = TIER_PRICING[tier];\n  const tax = calculateTax(basePrice);\n  const fee = calculateProcessingFee(basePrice);\n  return basePrice + tax + fee;\n}",
+            "benefits": "Constants are defined at module level for visibility. Each calculation step is independently testable. Type-safe tier selection. Easier to adjust rates and pricing models. Clear composition of price components and pricing is easier to modify."
+          },
+          {
+            "type": "rename",
+            "location": "Type definition - tier string union used throughout file",
+            "impact": "medium",
+            "description": "Create a named SubscriptionTier type to replace the repeated 'premium' | 'enterprise' string union used throughout the code.",
+            "before": "export async function processPremiumPayment(\n  userId: string,\n  payment: PaymentDetails,\n  tier: 'premium' | 'enterprise'\n): Promise<boolean> { ... }\n\nfunction calculateSubscriptionPrice(tier: 'premium' | 'enterprise'): number { ... }",
+            "after": "export type SubscriptionTier = 'premium' | 'enterprise';\n\nexport async function processPremiumPayment(\n  userId: string,\n  payment: PaymentDetails,\n  tier: SubscriptionTier\n): Promise<boolean> { ... }\n\nfunction calculateSubscriptionPrice(tier: SubscriptionTier): number { ... }",
+            "benefits": "Single source of truth for subscription tiers. Easier to add new tiers in the future. Reduces code duplication. Improves type consistency across the codebase."
+          },
+          {
+            "type": "pattern-improvement",
+            "location": "upgradeUserSubscription() - lines 111-123",
+            "impact": "high",
+            "description": "Extract tier-to-features mapping into a configuration object and create helper functions for feature assignment and date calculation.",
+            "before": "async function upgradeUserSubscription(userId: string, tier: 'premium' | 'enterprise'): Promise<void> {\n  const features = tier === 'premium'\n    ? ['unlimited_todos', 'priority_support', 'custom_themes']\n    : ['unlimited_todos', 'priority_support', 'custom_themes', 'api_access', 'team_collaboration'];\n  const validUntil = new Date();\n  validUntil.setFullYear(validUntil.getFullYear() + 1);\n  const query = 'INSERT INTO subscriptions ...';\n  await db.query(query, [userId, tier, validUntil, JSON.stringify(features)]);\n}",
+            "after": "const TIER_FEATURES: Record<SubscriptionTier, string[]> = {\n  premium: ['unlimited_todos', 'priority_support', 'custom_themes'],\n  enterprise: ['unlimited_todos', 'priority_support', 'custom_themes', 'api_access', 'team_collaboration']\n} as const;\n\nfunction getFeaturesByTier(tier: SubscriptionTier): string[] {\n  return TIER_FEATURES[tier];\n}\n\nfunction calculateSubscriptionExpiryDate(): Date {\n  const expiryDate = new Date();\n  expiryDate.setFullYear(expiryDate.getFullYear() + 1);\n  return expiryDate;\n}\n\nasync function upgradeUserSubscription(userId: string, tier: SubscriptionTier): Promise<void> {\n  const features = getFeaturesByTier(tier);\n  const validUntil = calculateSubscriptionExpiryDate();\n  const query = 'INSERT INTO subscriptions ...';\n  await db.query(query, [userId, tier, validUntil, JSON.stringify(features)]);\n}",
+            "benefits": "Tier-to-features mapping is centralized and easily maintainable. Feature set changes don't require code logic changes. Extracted date calculation is reusable and testable. Clear separation of concerns. Configuration-driven approach is easier to test and deploy."
+          },
+          {
+            "type": "extract-function",
+            "location": "hasFeatureAccess() and getUserSubscription() - lines 130-170",
+            "impact": "medium",
+            "description": "Extract subscription validity check into a reusable function to eliminate duplicate logic across multiple functions.",
+            "before": "export async function hasFeatureAccess(userId: string, feature: string): Promise<boolean> {\n  const rows = await db.query(...);\n  if (rows.length === 0) return false;\n  const subscription = rows[0];\n  const validUntil = new Date(subscription.valid_until);\n  if (validUntil < new Date()) return false;\n  const features = JSON.parse(subscription.features);\n  return features.includes(feature);\n}",
+            "after": "function isSubscriptionValid(validUntil: Date): boolean {\n  return validUntil >= new Date();\n}\n\nexport async function hasFeatureAccess(userId: string, feature: string): Promise<boolean> {\n  const rows = await db.query(...);\n  if (rows.length === 0) return false;\n  const subscription = rows[0];\n  const validUntil = new Date(subscription.valid_until);\n  if (!isSubscriptionValid(validUntil)) return false;\n  const features = JSON.parse(subscription.features) as string[];\n  return features.includes(feature);\n}",
+            "benefits": "Subscription validation logic is reusable across functions. Easier to modify validation rules in one place. Improves testability of validation logic. Prevents logic duplication bugs."
+          },
+          {
+            "type": "pattern-improvement",
+            "location": "Throughout file - SQL queries (lines 110, 120, 134, 155, 171)",
+            "impact": "medium",
+            "description": "Extract all SQL queries into a centralized QUERIES constant object for maintainability, security auditing, and consistency.",
+            "before": "async function chargeCard(payment: PaymentDetails, amount: number): Promise<boolean> {\n  const query = 'INSERT INTO payments (card_last_four, amount, status) VALUES ($1, $2, $3)';\n  // ...\n  await db.query(query, [lastFour, amount, 'completed']);\n}\n\nasync function upgradeUserSubscription(...) {\n  const query = 'INSERT INTO subscriptions (user_id, tier, valid_until, features) VALUES ($1, $2, $3, $4) ON CONFLICT ...';\n  await db.query(query, [...]);\n}",
+            "after": "const QUERIES = {\n  INSERT_PAYMENT: 'INSERT INTO payments (card_last_four, amount, status) VALUES ($1, $2, $3)',\n  UPSERT_SUBSCRIPTION: 'INSERT INTO subscriptions (user_id, tier, valid_until, features) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET tier = $2, valid_until = $3, features = $4',\n  SELECT_SUBSCRIPTION_BY_USER: 'SELECT features, valid_until FROM subscriptions WHERE user_id = $1',\n  SELECT_SUBSCRIPTION_FULL: 'SELECT * FROM subscriptions WHERE user_id = $1'\n} as const;\n\nasync function chargeCard(payment: PaymentDetails, amount: number): Promise<boolean> {\n  const lastFour = getCardLastFour(payment.cardNumber);\n  try {\n    await db.query(QUERIES.INSERT_PAYMENT, [lastFour, amount, 'completed']);\n    return true;\n  } catch (error) { ... }\n}",
+            "benefits": "Centralized query management. Easier to maintain and audit SQL queries. Reduces risk of query duplication and inconsistency. Makes it easier to implement query logging or monitoring. Improves security audit trail."
+          },
+          {
+            "type": "modernize",
+            "location": "validatePaymentDetails() - line 65",
+            "impact": "low",
+            "description": "Move regex pattern to a module-level constant to avoid recompilation on every function call.",
+            "before": "function isValidExpiryDateFormat(expiryDate: string): boolean {\n  const expiryRegex = /^(0[1-9]|1[0-2])\\/\\d{2}$/;\n  return expiryRegex.test(expiryDate);\n}",
+            "after": "const EXPIRY_DATE_REGEX = /^(0[1-9]|1[0-2])\\/\\d{2}$/;\n\nfunction isValidExpiryDateFormat(expiryDate: string): boolean {\n  return EXPIRY_DATE_REGEX.test(expiryDate);\n}",
+            "benefits": "Regex is compiled once instead of on every function call. Minor performance improvement. Improves code readability. Easier to modify the pattern."
+          },
+          {
+            "type": "simplify",
+            "location": "validatePaymentDetails() - lines 61-83",
+            "impact": "low",
+            "description": "Simplify boolean return logic by combining validation checks with logical AND operators instead of sequential if statements.",
+            "before": "function validatePaymentDetails(payment: PaymentDetails): boolean {\n  if (!isValidCardNumber(cardNumber)) return false;\n  if (!isValidCVV(cvv)) return false;\n  if (!isValidExpiryDateFormat(expiryDate)) return false;\n  if (isCardExpired(expiryDate)) return false;\n  return true;\n}",
+            "after": "function validatePaymentDetails(payment: PaymentDetails): boolean {\n  return (\n    isValidCardNumber(cardNumber) &&\n    isValidCVV(cvv) &&\n    isValidExpiryDateFormat(expiryDate) &&\n    !isCardExpired(expiryDate)\n  );\n}",
+            "benefits": "More concise and declarative code. Easier to scan and understand all conditions. Reduces cyclomatic complexity. More idiomatic JavaScript/TypeScript."
+          }
+        ],
+        "summary": "The file has significant refactoring opportunities across all categories. Priority improvements include: (1) Extract payment validation rules into separate testable functions, (2) Extract tier-to-features mapping into configuration, (3) Extract database queries into constants, (4) Create SubscriptionTier type to replace repeated string unions, (5) Extract pricing calculations into separate functions. These refactorings will improve testability, maintainability, and configuration management."
+      }
+    }
+  ],
+  "summary": {
+    "totalFiles": 1,
+    "overallScore": 24,
+    "criticalIssues": 7,
+    "highPriorityTests": 7,
+    "refactoringOpportunities": 10
+  },
+  "recommendations": [
+    {
+      "priority": "critical",
+      "category": "Security Compliance",
+      "description": "PCI-DSS compliance violation: PaymentDetails interface stores sensitive card data (cardNumber, CVV, expiryDate) as plain strings without encryption. This violates Payment Card Industry Data Security Standard requirements. Full card data must never be retained after authorization. The CVV (Card Verification Value) must never be stored.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "critical",
+      "category": "Payment Processing",
+      "description": "Missing transaction boundaries and idempotency in payment processing. If chargeCard() succeeds but upgradeUserSubscription() fails, the user is charged without receiving a subscription. If the function is called twice, users could be charged multiple times. No idempotency keys or transaction wrapping exist.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "critical",
+      "category": "Test Coverage",
+      "description": "Zero test coverage for all payment processing logic. This is critical business logic that processes payments and creates subscriptions. Missing tests for: processPremiumPayment(), validatePaymentDetails(), calculateSubscriptionPrice(), chargeCard(), upgradeUserSubscription(), hasFeatureAccess(), and getUserSubscription(). Every function and branch must have test coverage, particularly for payment operations.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "critical",
+      "category": "Data Validation",
+      "description": "Card expiry validation has an off-by-one error. The code marks cards as expired on the first day of the expiry month instead of the last day. Example: a card expiring 12/25 is marked expired on 2025-01-01 instead of 2025-12-31. Additionally, card number validation lacks Luhn algorithm check and regex has escaping issues.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "critical",
+      "category": "Error Handling",
+      "description": "Incomplete database error handling in payment processing. The catch block cannot distinguish between network errors (should retry), duplicate key errors (idempotency issue), permission denied, or actual payment failure. This prevents accurate determination of whether payment succeeded or failed.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "critical",
+      "category": "Data Protection",
+      "description": "Credential exposure risk: Payment data could be leaked through error messages, logs, and stack traces. The chargeCard() function receives the full payment object including card number and CVV without redaction. No sanitization or masking of sensitive fields exists in error handling or logging.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "critical",
+      "category": "Database Integrity",
+      "description": "Missing subscription conflict detection. The processPremiumPayment() function does not check if the user already has an active subscription before charging. This allows duplicate charges and duplicate subscription records for the same user.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "high",
+      "category": "Input Validation",
+      "description": "Missing userId validation in processPremiumPayment(). No checks verify that userId is valid, non-empty, or exists in the database. Invalid or non-existent userIds could pass through to database operations, creating orphaned subscription records.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "high",
+      "category": "Runtime Safety",
+      "description": "Unprotected JSON.parse() calls in hasFeatureAccess() and getUserSubscription(). If stored JSON is corrupted or invalid, these functions throw unhandled exceptions that could crash the application. No try-catch or validation exists.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "high",
+      "category": "Performance",
+      "description": "N+1 query problem in hasFeatureAccess(). Every call to check feature access queries the database without caching. If checking multiple features per request, this causes multiple unnecessary database round trips and increased load.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "medium",
+      "category": "Configuration Management",
+      "description": "Hardcoded pricing constants and feature mappings throughout the code. Changes to pricing, tax rates, or tier features require code modification and redeployment. This violates the open/closed principle and makes A/B testing or rollouts difficult.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "medium",
+      "category": "Database Contract",
+      "description": "Undocumented database module contract. Functions assume db.query() returns an array but have no error handling if the return format is different or if db.query() throws. No validation of return shape exists.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "medium",
+      "category": "Code Documentation",
+      "description": "Missing JSDoc documentation and exception specifications. Functions lack @throws, @returns, and @param annotations explaining what exceptions are thrown and under what conditions. The file contains hardcoded warnings about missing tests but no actual test file exists.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "medium",
+      "category": "Date Handling",
+      "description": "Improper date arithmetic in subscription expiry calculation. Subscription validity is set to exactly 1 year from current time, but leap year logic, timezone handling, and daylight saving time are not considered. Features array serialization could fail silently.",
+      "files": [
+        "src/premium.ts"
+      ]
+    },
+    {
+      "priority": "medium",
+      "category": "Code Quality",
+      "description": "Multiple refactoring opportunities to improve testability and maintainability. Payment validation, pricing calculation, and feature mapping should be extracted into separate, independently testable functions. Database queries should be centralized for consistency.",
+      "files": [
+        "src/premium.ts"
+      ]
+    }
+  ],
+  "metadata": {
+    "analyzedAt": "2026-12-03T00:00:00Z",
+    "duration": 45000,
+    "agentVersions": {
+      "code-quality-analyzer": "1.0",
+      "test-coverage-analyzer": "1.0",
+      "refactoring-suggester": "1.0"
+    }
+  }
+}
